@@ -6,7 +6,6 @@ from uuid import UUID
 from celery import Celery
 from sqlalchemy import or_, select, update
 
-from app.db.session import SessionLocal
 from app.models.notification import Notification
 
 
@@ -33,6 +32,8 @@ app.conf.update(
 
 @app.task
 def publish_notifications():
+    from app.db.session import SessionLocal
+
     now = datetime.now(timezone.utc)
     retry_before = now - timedelta(minutes=2)
     with SessionLocal.begin() as session:
@@ -53,6 +54,8 @@ def publish_notifications():
 
 @app.task
 def deliver_notification(notification_id: str):
+    from app.db.session import SessionLocal
+
     # Broker redelivery may repeat this operation. The first update wins.
     with SessionLocal.begin() as session:
         session.execute(

@@ -68,3 +68,13 @@ jobs:
       - name: Remove disposable containers
         if: always()
         run: docker compose -p itam-ci -f docker-compose.yml -f docker-compose.app.yml down --volumes
+
+  cloudformation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install cfn-lint==1.61.0
+      - run: cfn-lint infra/itam.yml

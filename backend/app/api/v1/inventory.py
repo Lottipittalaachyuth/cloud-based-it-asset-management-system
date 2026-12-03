@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import func, select
 
@@ -11,6 +11,7 @@ from app.models.asset import Asset
 from app.models.inventory import AssetAssignment, AuditEvent, MaintenanceRecord, Reconciliation
 from app.models.user import User
 from app.services.inventory import InventoryService
+from app.services.storage import archive_reconciliation
 
 router = APIRouter(tags=["Inventory operations"])
 Manager = Annotated[User, Depends(inventory_manager)]
@@ -138,3 +139,19 @@ def summary(db: Database, actor: Manager):
         "total": sum(counts.values()),
         **{status: counts.get(status, 0) for status in ("available", "assigned", "maintenance")},
     }
+
+
+class ArchiveDownload(BaseModel):
+    url: str
+    expires_in: int = 300
+
+
+@router.post("/inventory/reconciliations/{record_id}/archive", response_model=ArchiveDownload)
+def archive_scan(record_id: UUID, db: Database, actor: Manager, response: Response):
+    record = db.get(Reconciliation, record_id)
+    if record is None:
+        raise HTTPException(404, "Reconciliation not found")
+    payload = ReconciliationView.model_validate(record).model_dump_json().encode()
+    url = archive_reconciliation(record, payload)
+    response.headers["Cache-Control"] = "no-store"
+    return ArchiveDownload(url=url)

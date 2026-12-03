@@ -6,5 +6,6 @@ COPY . .
 RUN npm run build
 
 FROM nginx:alpine
-COPY default.conf /etc/nginx/conf.d/default.conf
+ENV API_UPSTREAM=api:8000 NGINX_ENVSUBST_FILTER=^API_UPSTREAM$
+COPY default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /site/dist /usr/share/nginx/html

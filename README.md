@@ -1,6 +1,31 @@
 # Cloud-Based IT Asset Management System
 
-A FastAPI and PostgreSQL backend for recording, searching, updating, and archiving IT assets. Categories and assets are available under `/api/v1`. The [architecture notes](docs/architecture.md) describe the planned modules.
+An IT inventory application with a React dashboard, FastAPI, PostgreSQL, and a background notification inbox. Managers can create and archive assets, assign and return them, record maintenance, and reconcile a location against scanned asset tags. Employees see their own assignments and notifications. Administrators can query inventory audit events.
+
+See the [architecture](docs/architecture.md) and the [AWS deployment runbook](infra/README.md).
+
+![Inventory dashboard with synthetic QA data](docs/screenshots/itam-inventory.jpg)
+
+[Sign-in screenshot](docs/screenshots/itam-sign-in.jpg) · [Reconciliation screenshot](docs/screenshots/itam-reconciliation.jpg)
+
+## Run the full stack with Docker
+
+Copy `.env.example` to `.env`. Replace the development passwords and add the JWT and Fernet keys described below. Start the stack from the repository root.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.app.yml up --build -d --wait
+```
+
+Open [the dashboard](http://127.0.0.1:8080) and register a local account. Promote that account from the trusted operator shell.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.app.yml \
+  exec api python -m app.manage_roles manager@example.org manager
+```
+
+Sign in again to load the manager navigation. The Compose stack includes PostgreSQL, Redis, RabbitMQ, the migration job, the API, the worker, the scheduler, and the dashboard. The inbox receives assignment and return notifications.
+
+## Run the backend outside Docker
 
 ## Run locally
 
@@ -28,7 +53,7 @@ Set `MFA_ENCRYPTION_KEY` in the ignored root `.env` to a Fernet key generated wi
 2. Send the six-digit code as `otp_code` to `POST /api/v1/auth/mfa/confirm` with the same bearer token. Confirmation invalidates existing access tokens for the account.
 3. Sign in with email, password, and a fresh `otp_code`.
 
-MFA is opt-in. Recovery, refresh tokens, and login rate limiting are pending.
+MFA is opt-in. The container stack enables Redis-backed authentication throttling. The frontend keeps access tokens in memory. Refresh tokens and self-service MFA recovery are outside the implemented release.
 
 ## Test with isolated PostgreSQL
 
@@ -51,3 +76,8 @@ docker stop itam-qa-postgres
 ```
 
 The test suite applies Alembic migrations in a randomly named schema, rolls back each test transaction, and removes the schema on teardown. GitHub Actions runs the same suite with PostgreSQL 16.
+
+
+## Delivery
+
+GitHub Actions runs the PostgreSQL suite, builds the React bundle, checks CloudFormation, and exercises the Compose stack through the Nginx proxy. Published GitHub releases build and push backend and frontend images to GHCR with commit-SHA tags. See the [AWS runbook](infra/README.md) for copying those images to ECR, running migrations, and enabling the ECS services.

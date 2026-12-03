@@ -73,3 +73,43 @@ def test_assignment_maintenance_and_reconciliation(api, db, account, manager_hea
     assert {event["action"] for event in events} == {
         "asset.created", "asset.assigned", "asset.returned", "maintenance.started", "maintenance.completed",
     }
+
+
+def test_private_reconciliation_archive(api, manager_headers, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    import boto3
+    from botocore.config import Config
+    from botocore.stub import ANY, Stubber
+
+    from app.services import storage
+
+    api.headers.update(manager_headers)
+    result = api.post("/api/v1/inventory/reconciliations", json={
+        "location": "Archive lab", "observed_tags": ["QA-001"],
+    })
+    assert result.status_code == 201
+    record_id = result.json()["id"]
+    archive = f"/api/v1/inventory/reconciliations/{record_id}/archive"
+    monkeypatch.delenv("ITAM_ARCHIVE_BUCKET", raising=False)
+    assert api.post(archive).status_code == 503
+
+    monkeypatch.setenv("ITAM_ARCHIVE_BUCKET", "itam-test-archive")
+    client = boto3.client(
+        "s3", region_name="us-west-2", config=Config(signature_version="s3v4"),
+        aws_access_key_id="test-only", aws_secret_access_key="test-only",
+    )
+    monkeypatch.setattr(storage, "s3_client", lambda: client)
+    with Stubber(client) as stub:
+        stub.add_response("put_object", {}, {
+            "Bucket": "itam-test-archive", "Key": f"reconciliations/{record_id}.json",
+            "Body": ANY, "ContentType": "application/json", "ServerSideEncryption": "AES256",
+        })
+        archived = api.post(archive)
+        assert archived.status_code == 200
+        stub.assert_no_pending_responses()
+
+    assert archived.headers["cache-control"] == "no-store"
+    url = urlparse(archived.json()["url"])
+    assert url.scheme == "https"
+    assert parse_qs(url.query)["X-Amz-Expires"] == ["300"]
