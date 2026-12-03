@@ -1,0 +1,51 @@
+x-backend: &backend
+  build: ./backend
+  image: "${ITAM_BACKEND_IMAGE:-itam-backend:local}"
+  env_file: .env
+  environment:
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: 5432
+    RABBITMQ_HOST: rabbitmq
+    REDIS_URL: redis://redis:6379/0
+
+services:
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *backend
+    ports: ["127.0.0.1:${ITAM_API_PORT:-8000}:8000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.tasks", "worker", "--loglevel=WARNING", "--concurrency=2"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+  scheduler:
+    <<: *backend
+    command: ["celery", "-A", "app.tasks", "beat", "--loglevel=WARNING", "--schedule=/tmp/itam-celerybeat"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+  frontend:
+    build: ./frontend
+    image: "${ITAM_FRONTEND_IMAGE:-itam-frontend:local}"
+    ports: ["127.0.0.1:${ITAM_WEB_PORT:-8080}:8080"]
+    depends_on:
+      api:
+        condition: service_healthy

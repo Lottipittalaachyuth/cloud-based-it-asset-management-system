@@ -36,3 +36,35 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure a disposable stack
+        run: |
+          cp .env.example .env
+          {
+            echo "JWT_SIGNING_KEY=$(openssl rand -hex 32)"
+            echo "MFA_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr '/+' '_-')"
+          } >> .env
+      - run: docker compose -p itam-ci -f docker-compose.yml -f docker-compose.app.yml up --build -d --wait --wait-timeout 120
+      - run: python3 scripts/smoke_stack.py http://127.0.0.1:8080 itam-ci
+      - name: Remove disposable containers
+        if: always()
+        run: docker compose -p itam-ci -f docker-compose.yml -f docker-compose.app.yml down --volumes

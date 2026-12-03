@@ -7,3 +7,7 @@ __all__ = ["User", "AssetCategory", "Asset"]
 from app.models.inventory import AssetAssignment, AuditEvent, MaintenanceRecord, Reconciliation
 
 __all__ += ["AssetAssignment", "AuditEvent", "MaintenanceRecord", "Reconciliation"]
+
+from app.models.notification import Notification
+
+__all__ += ["Notification"]

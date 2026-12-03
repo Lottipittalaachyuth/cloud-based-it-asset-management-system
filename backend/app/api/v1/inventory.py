@@ -4,9 +4,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.auth import Database, current_user, inventory_manager
+from app.models.asset import Asset
 from app.models.inventory import AssetAssignment, AuditEvent, MaintenanceRecord, Reconciliation
 from app.models.user import User
 from app.services.inventory import InventoryService
@@ -111,3 +112,29 @@ def audit_events(
         statement = statement.where(AuditEvent.resource_id == resource_id)
     return db.scalars(statement.order_by(AuditEvent.created_at.desc(), AuditEvent.id)
         .offset(offset).limit(100)).all()
+
+
+class AssigneeView(Record):
+    full_name: str
+    email: str
+
+
+@router.get("/inventory/assignees", response_model=list[AssigneeView])
+def assignees(db: Database, actor: Manager, search: Annotated[str, Query(min_length=2, max_length=120)]):
+    return db.scalars(
+        select(User)
+        .where(User.is_active, User.email.icontains(search, autoescape=True))
+        .order_by(User.email)
+        .limit(20)
+    ).all()
+
+
+@router.get("/inventory/summary", response_model=dict[str, int])
+def summary(db: Database, actor: Manager):
+    counts = dict(db.execute(select(Asset.status, func.count()).where(
+        Asset.archived_at.is_(None)
+    ).group_by(Asset.status)).all())
+    return {
+        "total": sum(counts.values()),
+        **{status: counts.get(status, 0) for status in ("available", "assigned", "maintenance")},
+    }

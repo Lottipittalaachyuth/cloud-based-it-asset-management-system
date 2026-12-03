@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.auth import Database, current_user
 from app.core.exceptions import ConflictError
+from app.core.rate_limit import limit_authentication
 from app.core.security import (
     ACCESS_TOKEN_SECONDS,
     UNKNOWN_PASSWORD_HASH,
@@ -82,7 +83,7 @@ class AccessToken(BaseModel):
     expires_in: int = ACCESS_TOKEN_SECONDS
 
 
-@router.post("/register", status_code=201, response_model=Account)
+@router.post("/register", dependencies=[Depends(limit_authentication)], status_code=201, response_model=Account)
 def register(payload: Registration, db: Database):
     user = User(
         email=payload.email.casefold(),
@@ -98,7 +99,7 @@ def register(payload: Registration, db: Database):
     return user
 
 
-@router.post("/login", response_model=AccessToken)
+@router.post("/login", dependencies=[Depends(limit_authentication)], response_model=AccessToken)
 def login(payload: Login, response: Response, db: Database):
     user = db.scalar(select(User).where(User.email == payload.email.casefold()).with_for_update())
     encoded = user.password_hash if user else UNKNOWN_PASSWORD_HASH
@@ -127,7 +128,7 @@ def lock_account(db: Database, user: User) -> User:
     return account
 
 
-@router.post("/mfa/setup", response_model=AuthenticatorSetup)
+@router.post("/mfa/setup", dependencies=[Depends(limit_authentication)], response_model=AuthenticatorSetup)
 def setup_mfa(
     payload: Enrollment,
     response: Response,
@@ -150,7 +151,7 @@ def setup_mfa(
     )
 
 
-@router.post("/mfa/confirm", status_code=204)
+@router.post("/mfa/confirm", dependencies=[Depends(limit_authentication)], status_code=204)
 def confirm_mfa(
     payload: EnrollmentConfirmation,
     db: Database,

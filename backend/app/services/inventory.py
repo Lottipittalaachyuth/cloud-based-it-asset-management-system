@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import ConflictError, NotFoundError
 from app.models.asset import Asset
 from app.models.inventory import AssetAssignment, AuditEvent, MaintenanceRecord, Reconciliation
+from app.models.notification import Notification
 from app.models.user import User
 from app.services.asset import AssetService
 
@@ -32,6 +33,7 @@ class InventoryService:
         asset.status = "assigned"
         self.db.add(record)
         self.assets.record("asset.assigned", asset.id)
+        self.db.add(Notification(recipient_id=assignee.id, asset_id=asset.id, kind="asset.assigned"))
         self.db.commit()
         return record
 
@@ -45,6 +47,9 @@ class InventoryService:
         record.returned_at = datetime.now(timezone.utc)
         asset.status = "available"
         self.assets.record("asset.returned", asset.id)
+        self.db.add(Notification(
+            recipient_id=record.assignee_id, asset_id=asset.id, kind="asset.returned"
+        ))
         self.db.commit()
         return record
 
