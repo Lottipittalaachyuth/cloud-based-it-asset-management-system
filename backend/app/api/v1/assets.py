@@ -10,6 +10,8 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
+from app.api.auth import inventory_manager
+from app.models.user import User
 from app.db.session import get_db
 from app.schemas.asset import (
     AssetCreate,
@@ -30,6 +32,9 @@ DatabaseSession = Annotated[
 ]
 
 
+Manager = Annotated[User, Depends(inventory_manager)]
+
+
 @router.post(
     "",
     response_model=AssetResponse,
@@ -39,8 +44,9 @@ DatabaseSession = Annotated[
 def create_asset(
     payload: AssetCreate,
     db: DatabaseSession,
+    actor: Manager,
 ):
-    service = AssetService(db)
+    service = AssetService(db, actor_id=actor.id)
 
     return service.create(payload.model_dump())
 
@@ -91,8 +97,9 @@ def update_asset(
     asset_id: UUID,
     payload: AssetUpdate,
     db: DatabaseSession,
+    actor: Manager,
 ):
-    service = AssetService(db)
+    service = AssetService(db, actor_id=actor.id)
 
     return service.update(
         asset_id,
@@ -109,8 +116,9 @@ def update_asset(
 def archive_asset(
     asset_id: UUID,
     db: DatabaseSession,
+    actor: Manager,
 ):
-    service = AssetService(db)
+    service = AssetService(db, actor_id=actor.id)
     service.archive(asset_id)
 
     return Response(

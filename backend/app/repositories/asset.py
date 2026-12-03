@@ -11,11 +11,13 @@ class AssetRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def get_by_id(self, asset_id: UUID):
+    def get_by_id(self, asset_id: UUID, *, for_update: bool = False):
         statement = select(Asset).where(
             Asset.id == asset_id,
             Asset.archived_at.is_(None),
         )
+        if for_update:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return self.db.scalar(statement)
 
     def get_by_tag(self, asset_tag: str):

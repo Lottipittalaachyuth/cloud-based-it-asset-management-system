@@ -8,6 +8,7 @@ from app.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from app.models.inventory import AuditEvent
 from app.repositories.asset import AssetRepository
 from app.repositories.category import CategoryRepository
 
@@ -29,13 +30,18 @@ class AssetService:
 
     UPDATE_FIELDS = CREATE_FIELDS - {"asset_tag"}
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, *, actor_id: UUID | None = None):
         self.db = db
+        self.actor_id = actor_id
         self.repository = AssetRepository(db)
         self.categories = CategoryRepository(db)
 
-    def get(self, asset_id: UUID):
-        asset = self.repository.get_by_id(asset_id)
+    def record(self, action: str, asset_id: UUID):
+        if self.actor_id is not None:
+            self.db.add(AuditEvent(actor_id=self.actor_id, action=action, resource_id=asset_id))
+
+    def get(self, asset_id: UUID, *, for_update: bool = False):
+        asset = self.repository.get_by_id(asset_id, for_update=for_update)
 
         if asset is None:
             raise NotFoundError("Asset not found")
@@ -86,6 +92,7 @@ class AssetService:
                 raise NotFoundError("Category not found")
 
             asset = self.repository.create(data)
+            self.record("asset.created", asset.id)
             self.db.commit()
             return asset
 
@@ -128,6 +135,7 @@ class AssetService:
                     raise NotFoundError("Category not found")
 
             asset = self.repository.update(asset, data)
+            self.record("asset.updated", asset.id)
             self.db.commit()
             return asset
 
@@ -143,14 +151,15 @@ class AssetService:
 
     def archive(self, asset_id: UUID):
         try:
-            asset = self.get(asset_id)
+            asset = self.get(asset_id, for_update=True)
 
-            if asset.status == "assigned":
+            if asset.status in {"assigned", "maintenance"}:
                 raise ConflictError(
-                    "Assigned assets cannot be archived"
+                    "Assets with an active assignment or maintenance cannot be archived"
                 )
 
             asset = self.repository.archive(asset)
+            self.record("asset.archived", asset.id)
             self.db.commit()
             return asset
 

@@ -1,0 +1,113 @@
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy import select
+
+from app.api.auth import Database, current_user, inventory_manager
+from app.models.inventory import AssetAssignment, AuditEvent, MaintenanceRecord, Reconciliation
+from app.models.user import User
+from app.services.inventory import InventoryService
+
+router = APIRouter(tags=["Inventory operations"])
+Manager = Annotated[User, Depends(inventory_manager)]
+Account = Annotated[User, Depends(current_user)]
+
+
+class AssignAsset(BaseModel):
+    assignee_id: UUID
+
+
+class StartMaintenance(BaseModel):
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class ScanInventory(BaseModel):
+    location: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
+    observed_tags: Annotated[
+        list[Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=1, max_length=50)]],
+        Field(max_length=5000),
+    ]
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+
+
+class AssignmentView(Record):
+    asset_id: UUID
+    assignee_id: UUID
+    assigned_at: datetime
+    returned_at: datetime | None
+
+
+class MaintenanceView(Record):
+    asset_id: UUID
+    description: str
+    started_at: datetime
+    completed_at: datetime | None
+
+
+class ReconciliationView(Record):
+    location: str
+    matched: list[str]
+    missing: list[str]
+    unexpected: list[str]
+    created_at: datetime
+
+
+class AuditView(Record):
+    actor_id: UUID
+    action: str
+    resource_id: UUID
+    created_at: datetime
+
+
+@router.post("/assets/{asset_id}/assignments", status_code=201, response_model=AssignmentView)
+def assign(asset_id: UUID, payload: AssignAsset, db: Database, actor: Manager):
+    return InventoryService(db, actor.id).assign(asset_id, payload.assignee_id)
+
+
+@router.post("/assets/{asset_id}/return", response_model=AssignmentView)
+def return_asset(asset_id: UUID, db: Database, actor: Manager):
+    return InventoryService(db, actor.id).return_asset(asset_id)
+
+
+@router.get("/assignments/me", response_model=list[AssignmentView])
+def my_assignments(db: Database, actor: Account, offset: Annotated[int, Query(ge=0)] = 0):
+    return db.scalars(select(AssetAssignment).where(AssetAssignment.assignee_id == actor.id)
+        .order_by(AssetAssignment.assigned_at.desc(), AssetAssignment.id).offset(offset).limit(100)).all()
+
+
+@router.post("/assets/{asset_id}/maintenance", status_code=201, response_model=MaintenanceView)
+def start_maintenance(asset_id: UUID, payload: StartMaintenance, db: Database, actor: Manager):
+    return InventoryService(db, actor.id).start_maintenance(asset_id, payload.description)
+
+
+@router.post("/assets/{asset_id}/maintenance/complete", response_model=MaintenanceView)
+def finish_maintenance(asset_id: UUID, db: Database, actor: Manager):
+    return InventoryService(db, actor.id).complete_maintenance(asset_id)
+
+
+@router.post("/inventory/reconciliations", status_code=201, response_model=ReconciliationView)
+def reconcile(payload: ScanInventory, db: Database, actor: Manager):
+    return InventoryService(db, actor.id).reconcile(payload.location, set(payload.observed_tags))
+
+
+@router.get("/audit-events", response_model=list[AuditView])
+def audit_events(
+    db: Database,
+    actor: Account,
+    resource_id: UUID | None = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    if actor.role != "admin":
+        raise HTTPException(403, "Administrator access required")
+    statement = select(AuditEvent)
+    if resource_id is not None:
+        statement = statement.where(AuditEvent.resource_id == resource_id)
+    return db.scalars(statement.order_by(AuditEvent.created_at.desc(), AuditEvent.id)
+        .offset(offset).limit(100)).all()
