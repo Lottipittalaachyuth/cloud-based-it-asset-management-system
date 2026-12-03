@@ -1,4 +1,18 @@
+# Web framework
 fastapi==0.128.2
 uvicorn==0.48.0
+
+# Database and migrations
+SQLAlchemy==2.0.58
+alembic==1.20.1
+psycopg[binary]==3.3.9
+
+# Environment configuration
+python-dotenv==1.2.4
+
+# Testing
 httpx==0.28.1
 pytest==9.0.2
+
+# Request and response validation
+pydantic==2.14.4
