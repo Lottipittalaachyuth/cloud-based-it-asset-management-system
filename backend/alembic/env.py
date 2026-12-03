@@ -32,16 +32,24 @@ def run_migrations_offline():
         context.run_migrations()
 
 
-def run_migrations_online():
-    with engine.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            compare_type=True,
-        )
+def migrate(connection):
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+    )
+    with context.begin_transaction():
+        context.run_migrations()
 
-        with context.begin_transaction():
-            context.run_migrations()
+
+def run_migrations_online():
+    connection = config.attributes.get("connection")
+    if connection is not None:
+        migrate(connection)
+        return
+
+    with engine.connect() as connection:
+        migrate(connection)
 
 
 if context.is_offline_mode():

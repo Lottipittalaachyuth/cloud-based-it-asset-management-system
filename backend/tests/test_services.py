@@ -2,31 +2,10 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError
-from app.db.session import engine
 from app.services.asset import AssetService
 from app.services.category import CategoryService
-
-
-@pytest.fixture
-def db():
-    with engine.connect() as connection:
-        transaction = connection.begin()
-
-        session = Session(
-            bind=connection,
-            autoflush=False,
-            expire_on_commit=False,
-            join_transaction_mode="create_savepoint",
-        )
-
-        try:
-            yield session
-        finally:
-            session.close()
-            transaction.rollback()
 
 
 @pytest.fixture
