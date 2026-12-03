@@ -1,7 +1,10 @@
 services:
   postgres:
     image: postgres:16
-    env_file: .env
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:?Set POSTGRES_DB in .env}"
+      POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER in .env}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
     ports: ['127.0.0.1:${POSTGRES_PORT:-5432}:5432']
     volumes: ['postgres_data:/var/lib/postgresql/data']
     healthcheck:
@@ -19,7 +22,9 @@ services:
       retries: 12
   rabbitmq:
     image: rabbitmq:4.1-management
-    env_file: .env
+    environment:
+      RABBITMQ_DEFAULT_USER: "${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}"
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}"
     ports: ['127.0.0.1:${RABBITMQ_PORT:-5672}:5672', '127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672']
     healthcheck:
       test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']

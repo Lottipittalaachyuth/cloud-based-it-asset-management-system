@@ -1,0 +1,115 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Optional private PostgreSQL, Redis, and RabbitMQ for IT Asset Management
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PrivateSubnets:
+    Type: List<AWS::EC2::Subnet::Id>
+  PostgresInstanceClass:
+    Type: String
+    Default: db.t4g.micro
+  RedisNodeType:
+    Type: String
+    Default: cache.t4g.micro
+  RabbitInstanceType:
+    Type: String
+    Default: mq.m7g.medium
+Resources:
+  DataSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Attach application security group ingress after creating the ECS stack
+      VpcId: !Ref VpcId
+  PostgresSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private PostgreSQL subnets
+      SubnetIds: !Ref PrivateSubnets
+  PostgresParameters:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Description: Require encrypted client connections
+      Family: postgres16
+      Parameters:
+        rds.force_ssl: '1'
+  Postgres:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: postgres
+      EngineVersion: '16.15'
+      DBInstanceClass: !Ref PostgresInstanceClass
+      DBName: asset_management
+      DBParameterGroupName: !Ref PostgresParameters
+      MasterUsername: itam_operator
+      ManageMasterUserPassword: true
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      BackupRetentionPeriod: 7
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref PostgresSubnets
+      VPCSecurityGroups: [!Ref DataSecurityGroup]
+  RedisSubnets:
+    Type: AWS::ElastiCache::SubnetGroup
+    Properties:
+      Description: Private Redis subnets
+      SubnetIds: !Ref PrivateSubnets
+  RedisPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        ExcludePunctuation: true
+        PasswordLength: 40
+  Redis:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      ReplicationGroupDescription: ITAM authentication rate limits
+      Engine: redis
+      EngineVersion: '7.1'
+      CacheNodeType: !Ref RedisNodeType
+      NumCacheClusters: 1
+      AutomaticFailoverEnabled: false
+      AtRestEncryptionEnabled: true
+      TransitEncryptionEnabled: true
+      AuthToken: !Sub '{{resolve:secretsmanager:${RedisPassword}:SecretString}}'
+      CacheSubnetGroupName: !Ref RedisSubnets
+      SecurityGroupIds: [!Ref DataSecurityGroup]
+  BrokerPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        ExcludePunctuation: true
+        PasswordLength: 40
+  Rabbit:
+    Type: AWS::AmazonMQ::Broker
+    Properties:
+      AutoMinorVersionUpgrade: true
+      BrokerName: !Sub '${AWS::StackName}-rabbit'
+      EngineType: RABBITMQ
+      EngineVersion: '4.2'
+      DeploymentMode: SINGLE_INSTANCE
+      HostInstanceType: !Ref RabbitInstanceType
+      PubliclyAccessible: false
+      SubnetIds:
+        - !Select [0, !Ref PrivateSubnets]
+      SecurityGroups: [!Ref DataSecurityGroup]
+      Users:
+        - Username: itam_broker_operator
+          Password: !Sub '{{resolve:secretsmanager:${BrokerPassword}:SecretString}}'
+Outputs:
+  DataSecurityGroupId:
+    Value: !Ref DataSecurityGroup
+  PostgresEndpoint:
+    Value: !GetAtt Postgres.Endpoint.Address
+  PostgresMasterSecretArn:
+    Value: !GetAtt Postgres.MasterUserSecret.SecretArn
+  RedisEndpoint:
+    Value: !GetAtt Redis.PrimaryEndPoint.Address
+  RedisPasswordSecretArn:
+    Value: !Ref RedisPassword
+  RabbitEndpoint:
+    Value: !Select [0, !GetAtt Rabbit.AmqpEndpoints]
+  RabbitOperatorPasswordSecretArn:
+    Value: !Ref BrokerPassword

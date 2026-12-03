@@ -1,22 +1,32 @@
 x-backend: &backend
   build: ./backend
   image: "${ITAM_BACKEND_IMAGE:-itam-backend:local}"
-  env_file: .env
-  environment:
-    POSTGRES_HOST: postgres
-    POSTGRES_PORT: 5432
-    RABBITMQ_HOST: rabbitmq
-    REDIS_URL: redis://redis:6379/0
+x-database: &database
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: "${POSTGRES_DB:?Set POSTGRES_DB in .env}"
+  POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER in .env}"
+  POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+x-broker: &broker
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_DEFAULT_USER: "${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}"
+  RABBITMQ_DEFAULT_PASS: "${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}"
 
 services:
   migrate:
     <<: *backend
+    environment: *database
     command: ["python", "-m", "alembic", "upgrade", "head"]
     depends_on:
       postgres:
         condition: service_healthy
   api:
     <<: *backend
+    environment:
+      <<: *database
+      REDIS_URL: redis://redis:6379/0
+      JWT_SIGNING_KEY: "${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env}"
+      MFA_ENCRYPTION_KEY: "${MFA_ENCRYPTION_KEY:?Set MFA_ENCRYPTION_KEY in .env}"
     ports: ["127.0.0.1:${ITAM_API_PORT:-8000}:8000"]
     depends_on:
       migrate:
@@ -30,6 +40,8 @@ services:
       retries: 12
   worker:
     <<: *backend
+    environment:
+      <<: [*database, *broker]
     command: ["celery", "-A", "app.tasks", "worker", "--loglevel=WARNING", "--concurrency=2"]
     depends_on:
       migrate:
@@ -38,6 +50,7 @@ services:
         condition: service_healthy
   scheduler:
     <<: *backend
+    environment: *broker
     command: ["celery", "-A", "app.tasks", "beat", "--loglevel=WARNING", "--schedule=/tmp/itam-celerybeat"]
     depends_on:
       rabbitmq:

@@ -1,5 +1,5 @@
 name: CI
-on: [push, pull_request]
+on: [push, pull_request, workflow_call]
 permissions:
   contents: read
 jobs:
@@ -77,4 +77,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install cfn-lint==1.61.0
-      - run: cfn-lint infra/itam.yml
+      - run: cfn-lint infra/itam.yml infra/data.yml
