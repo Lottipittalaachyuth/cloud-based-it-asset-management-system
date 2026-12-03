@@ -33,11 +33,12 @@ def authentication_error() -> HTTPException:
     return HTTPException(401, "Invalid credentials", headers={"WWW-Authenticate": "Bearer"})
 
 
-def issue_access_token(subject: UUID) -> str:
+def issue_access_token(subject: UUID, token_version: int) -> str:
     now = datetime.now(timezone.utc)
     return jwt.encode(
         {
             "sub": str(subject),
+            "ver": token_version,
             "iss": ISSUER,
             "aud": AUDIENCE,
             "iat": now,
@@ -48,7 +49,7 @@ def issue_access_token(subject: UUID) -> str:
     )
 
 
-def access_token_subject(token: str) -> UUID:
+def access_token_subject(token: str) -> tuple[UUID, int]:
     try:
         claims = jwt.decode(
             token,
@@ -56,8 +57,10 @@ def access_token_subject(token: str) -> UUID:
             algorithms=["HS256"],
             issuer=ISSUER,
             audience=AUDIENCE,
-            options={"require": ["sub", "iss", "aud", "iat", "exp"]},
+            options={"require": ["sub", "iss", "aud", "iat", "exp", "ver"]},
         )
-        return UUID(claims["sub"])
+        if type(claims["ver"]) is not int:
+            raise ValueError("Invalid token version")
+        return UUID(claims["sub"]), claims["ver"]
     except (jwt.InvalidTokenError, ValueError) as exc:
         raise authentication_error() from exc

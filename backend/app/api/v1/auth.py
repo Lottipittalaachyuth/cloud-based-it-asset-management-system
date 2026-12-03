@@ -1,6 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
+import pyotp
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -18,6 +19,7 @@ from app.core.security import (
     password_hasher,
     verify_password,
 )
+from app.core.totp import encrypted_secret, verify_totp
 from app.models.user import User
 
 class AuthRoute(APIRoute):
@@ -40,6 +42,25 @@ class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: Annotated[EmailStr, Field(max_length=255)]
     password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+OtpCode = Annotated[str, StringConstraints(pattern=r"^[0-9]{6}$")]
+
+
+class Login(Credentials):
+    otp_code: OtpCode | None = None
+
+
+class Enrollment(BaseModel):
+    password: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class EnrollmentConfirmation(BaseModel):
+    otp_code: OtpCode
+
+
+class AuthenticatorSetup(BaseModel):
+    provisioning_uri: str
 
 
 class Registration(Credentials):
@@ -78,15 +99,17 @@ def register(payload: Registration, db: Database):
 
 
 @router.post("/login", response_model=AccessToken)
-def login(payload: Credentials, response: Response, db: Database):
-    user = db.scalar(select(User).where(User.email == payload.email.casefold()))
+def login(payload: Login, response: Response, db: Database):
+    user = db.scalar(select(User).where(User.email == payload.email.casefold()).with_for_update())
     encoded = user.password_hash if user else UNKNOWN_PASSWORD_HASH
     if not verify_password(encoded, payload.password) or user is None or not user.is_active:
         raise authentication_error()
-    token = issue_access_token(user.id)
+    if user.totp_last_step is not None:
+        user.totp_last_step = verify_totp(user.totp_secret, payload.otp_code, user.totp_last_step)
+    token = issue_access_token(user.id, user.token_version)
     if password_hasher.check_needs_rehash(encoded):
         user.password_hash = password_hasher.hash(payload.password)
-        db.commit()
+    db.commit()
     response.headers["Cache-Control"] = "no-store"
     return AccessToken(access_token=token)
 
@@ -94,3 +117,48 @@ def login(payload: Credentials, response: Response, db: Database):
 @router.get("/me", response_model=Account)
 def me(user: Annotated[User, Depends(current_user)]):
     return user
+
+
+def lock_account(db: Database, user: User) -> User:
+    token_version = user.token_version
+    account = db.get(User, user.id, with_for_update=True, populate_existing=True)
+    if account is None or not account.is_active or account.token_version != token_version:
+        raise authentication_error()
+    return account
+
+
+@router.post("/mfa/setup", response_model=AuthenticatorSetup)
+def setup_mfa(
+    payload: Enrollment,
+    response: Response,
+    db: Database,
+    user: Annotated[User, Depends(current_user)],
+):
+    account = lock_account(db, user)
+    if not verify_password(account.password_hash, payload.password):
+        raise authentication_error()
+    if account.totp_last_step is not None:
+        raise ConflictError("An authenticator is already enabled")
+    secret = pyotp.random_base32()
+    account.totp_secret = encrypted_secret(secret)
+    db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return AuthenticatorSetup(
+        provisioning_uri=pyotp.TOTP(secret).provisioning_uri(
+            name=account.email, issuer_name="IT Asset Management"
+        )
+    )
+
+
+@router.post("/mfa/confirm", status_code=204)
+def confirm_mfa(
+    payload: EnrollmentConfirmation,
+    db: Database,
+    user: Annotated[User, Depends(current_user)],
+):
+    account = lock_account(db, user)
+    if account.totp_secret is None or account.totp_last_step is not None:
+        raise ConflictError("No pending authenticator enrollment")
+    account.totp_last_step = verify_totp(account.totp_secret, payload.otp_code, None)
+    account.token_version += 1
+    db.commit()

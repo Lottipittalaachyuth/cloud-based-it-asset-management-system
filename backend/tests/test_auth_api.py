@@ -44,3 +44,44 @@ def test_rejects_invalid_token_and_redacts_invalid_password(api, account):
     })
     assert result.status_code == 422
     assert "too-short" not in result.text
+
+
+def test_enables_totp_and_rejects_replay(api, db, account, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    import pyotp
+    from cryptography.fernet import Fernet
+
+    from app.core import totp
+
+    profile, credentials = account
+    monkeypatch.setenv("MFA_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    login = api.post("/api/v1/auth/login", json=credentials)
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    setup = api.post(
+        "/api/v1/auth/mfa/setup", headers=headers, json={"password": credentials["password"]}
+    )
+    assert setup.status_code == 200
+    generator = pyotp.parse_uri(setup.json()["provisioning_uri"])
+    assert generator.secret not in db.get(User, UUID(profile["id"])).totp_secret
+
+    now = datetime.now(timezone.utc)
+    confirmation = api.post(
+        "/api/v1/auth/mfa/confirm", headers=headers, json={"otp_code": generator.at(now)}
+    )
+    assert confirmation.status_code == 204
+    assert api.get("/api/v1/auth/me", headers=headers).status_code == 401
+    assert api.post("/api/v1/auth/login", json=credentials).status_code == 401
+    assert api.post("/api/v1/auth/login", json={**credentials, "otp_code": generator.at(now)}).status_code == 401
+
+    next_step = now + timedelta(seconds=30)
+
+    class NextStep:
+        @staticmethod
+        def now(_):
+            return next_step
+
+    monkeypatch.setattr(totp, "datetime", NextStep)
+    mfa_login = {**credentials, "otp_code": generator.at(next_step)}
+    assert api.post("/api/v1/auth/login", json=mfa_login).status_code == 200
+    assert api.post("/api/v1/auth/login", json=mfa_login).status_code == 401

@@ -18,8 +18,9 @@ def current_user(
 ) -> User:
     if credentials is None:
         raise authentication_error()
-    user = db.get(User, access_token_subject(credentials.credentials))
-    if user is None or not user.is_active:
+    subject, token_version = access_token_subject(credentials.credentials)
+    user = db.get(User, subject)
+    if user is None or not user.is_active or user.token_version != token_version:
         raise authentication_error()
     return user
 
