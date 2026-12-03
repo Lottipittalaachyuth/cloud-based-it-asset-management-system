@@ -1,4 +1,5 @@
-def test_asset_lifecycle(api):
+def test_asset_lifecycle(api, manager_headers):
+    api.headers.update(manager_headers)
     categories = "/api/v1/categories"
     assets = "/api/v1/assets"
 

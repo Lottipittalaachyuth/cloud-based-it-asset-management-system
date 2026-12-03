@@ -16,3 +16,8 @@ pytest==9.0.2
 
 # Request and response validation
 pydantic==2.14.4
+
+# Authentication
+PyJWT==2.12.1
+argon2-cffi==25.1.0
+email-validator==2.3.0

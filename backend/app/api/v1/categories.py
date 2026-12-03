@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
+from app.api.auth import inventory_manager
 from app.db.session import get_db
 from app.schemas.category import (
     CategoryCreate,
@@ -24,6 +25,7 @@ DatabaseSession = Annotated[
 
 @router.post(
     "",
+    dependencies=[Depends(inventory_manager)],
     response_model=CategoryResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create a new asset category",

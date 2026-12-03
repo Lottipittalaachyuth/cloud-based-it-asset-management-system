@@ -71,3 +71,26 @@ def api(db):
             yield client
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture
+def account(api, monkeypatch):
+    monkeypatch.setenv("JWT_SIGNING_KEY", uuid4().hex + uuid4().hex)
+    credentials = {"email": "qa@example.org", "password": "qa-password-only-for-tests"}
+    result = api.post("/api/v1/auth/register", json={"full_name": "QA User", **credentials})
+    assert result.status_code == 201
+    return result.json(), credentials
+
+
+@pytest.fixture
+def manager_headers(api, db, account):
+    from uuid import UUID
+
+    from app.models.user import User
+
+    profile, credentials = account
+    db.get(User, UUID(profile["id"])).role = "manager"
+    db.commit()
+    result = api.post("/api/v1/auth/login", json=credentials)
+    assert result.status_code == 200
+    return {"Authorization": f"Bearer {result.json()['access_token']}"}

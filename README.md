@@ -15,7 +15,9 @@ python -m alembic upgrade head
 python -m uvicorn app.main:app --reload
 ```
 
-Open [Swagger UI](http://127.0.0.1:8000/docs) or [check service health](http://127.0.0.1:8000/health). Keep this development server on loopback while the inventory endpoints are unauthenticated.
+Open [Swagger UI](http://127.0.0.1:8000/docs) or [check service health](http://127.0.0.1:8000/health). Keep this development server on loopback. Set `JWT_SIGNING_KEY` in the ignored root `.env` to a randomly generated secret of at least 32 bytes. Use a separate secret per deployment.
+
+Register with `POST /api/v1/auth/register`, sign in with `POST /api/v1/auth/login`, and use the returned access token in the `Authorization: Bearer` header. Registration creates employee accounts. Employees can retrieve their profile and read categories. Managers and admins can manage categories and assets. From a trusted operator shell in `backend/`, promote an existing account with `python -m app.manage_roles user@example.org manager`.
 
 ## Test with isolated PostgreSQL
 
